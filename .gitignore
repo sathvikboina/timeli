@@ -1,0 +1,10 @@
+node_modules/
+dist/
+android/
+ios/
+*.apk
+*.aab
+.DS_Store
+*.local
+coverage/
+.vite/

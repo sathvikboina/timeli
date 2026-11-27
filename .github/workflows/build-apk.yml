@@ -1,0 +1,83 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    name: Test and build web
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: dist
+
+  apk:
+    name: Build debug APK
+    runs-on: ubuntu-latest
+    needs: test
+    env:
+      ANDROID_DEBUG_KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+
+      - run: npm ci
+
+      - name: Build web bundle
+        run: npm run build
+
+      - name: Generate Android project
+        run: npx cap add android
+
+      - name: Apply native plugin and manifest
+        run: npm run android:patch
+
+      - name: Sync Capacitor
+        run: npx cap sync android
+
+      # A fixed debug keystore means successive APKs update over each other
+      # without an uninstall (and without losing IndexedDB). Add the base64 of
+      # a keystore as the ANDROID_DEBUG_KEYSTORE secret. Without it, CI falls
+      # back to a throwaway key: builds still work, but do not update in place.
+      - name: Restore stable debug keystore
+        if: env.ANDROID_DEBUG_KEYSTORE != ''
+        run: |
+          mkdir -p "$HOME/.android"
+          echo "$ANDROID_DEBUG_KEYSTORE" | base64 -d > "$HOME/.android/debug.keystore"
+          keytool -list -keystore "$HOME/.android/debug.keystore" -storepass android >/dev/null
+
+      - name: Assemble debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: timely-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
